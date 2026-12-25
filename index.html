@@ -1,0 +1,80 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Twiggy Genie</title><style>
+body{font-family:Arial;margin:0;background:#fff7ed}header{background:#ea580c;color:#fff;padding:14px;font-size:22px;font-weight:bold}header span{font-size:14px;font-weight:normal}
+.wrap{max-width:900px;margin:auto;padding:12px}.card{background:#fff;border:1px solid #eee;border-radius:12px;padding:12px;margin:10px 0}input,select,button{padding:10px;border-radius:8px;border:1px solid #ddd;margin:4px 0;width:100%;box-sizing:border-box}button{background:#ea580c;color:#fff;border:0;font-weight:bold;cursor:pointer}.msg{background:#f1f5f9;padding:10px;border-radius:10px;margin:6px 0}.flex{display:flex;gap:8px}.flex button{width:auto}.item{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid #eee}
+</style></head><body>
+<header>🍔 Twiggy Genie <span>- Order food by chatting</span></header>
+<div class="wrap">
+<div class="card"><h3>1. Login / Signup</h3>
+<input id="name" placeholder="Name - e.g. Pragna"><input id="email" placeholder="Email">
+<select id="diet"><option value="veg">Veg</option><option value="nonveg">Non-Veg</option><option value="jain">Jain</option></select>
+<input id="allergens" placeholder="Allergens - e.g. peanut, milk"><input id="city" placeholder="City - Bengaluru" value="Bengaluru">
+<input id="budget" placeholder="Budget - 500" value="500">
+<button onclick="signup()">Get My Token & Start</button><div id="tokenMsg"></div></div>
+
+<div class="card"><h3>2. Chat with Genie</h3>
+<div id="chat"><div class="msg">Hi! Nenu Genie 🙏 Em kavali? "Biryani" ani type cheyyi, leda "Bengaluru restaurants" ani adugu.</div></div>
+<div class="flex"><input id="chatInput" placeholder="Type here..."><button onclick="sendChat()">Send</button></div>
+<div class="flex"><button onclick="quick('Biryani')">Biryani</button><button onclick="quick('Dosa')">Dosa</button><button onclick="quick('Pizza')">Pizza</button></div></div>
+
+<div class="card"><h3>3. Cart & Order</h3><div id="cart">Cart empty</div>
+<div class="flex"><button onclick="preview()">Preview Order</button><button onclick="place()">Place Order</button><button onclick="clearCart()">Clear Cart</button></div>
+<div id="orderMsg"></div></div>
+
+<div class="card"><h3>Track Order</h3><input id="orderId" placeholder="Order ID - ORD..."><button onclick="track()">Track</button><div id="trackMsg"></div></div>
+</div>
+<script>
+let token=localStorage.getItem('twiggy_token')||""; let cart=[];
+function h(){return {"Content-Type":"application/json", ...(token?{"Authorization":"Bearer "+token}:{})}}
+function addMsg(t){let d=document.createElement('div');d.className='msg';d.textContent=t;document.getElementById('chat').appendChild(d)}
+async function signup(){
+ let body={name:val('name')||'Pragna',email:val('email')||'pragna@test.com',diet:val('diet'),allergens:val('allergens').split(',').map(s=>s.trim()).filter(Boolean),city:val('city'),budget:parseInt(val('budget')||500),address:val('city')};
+ let r=await fetch('/api/auth/signup',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}); let j=await r.json();
+ if(j.token){token=j.token;localStorage.setItem('twiggy_token',token);document.getElementById('tokenMsg').innerHTML='<b>Logged in!</b> Token saved. Diet: '+j.user.diet+' Allergens: '+j.user.allergens; addMsg('Welcome '+(body.name)+'! Diet '+body.diet+' saved. Nenu safe dishes matrame chupistha.')}
+ else alert(JSON.stringify(j));
+}
+function val(id){return document.getElementById(id).value}
+async function quick(q){document.getElementById('chatInput').value=q; sendChat()}
+async function sendChat(){
+ let q=val('chatInput'); if(!q) return; addMsg('You: '+q); document.getElementById('chatInput').value='';
+ if(!token){addMsg('Genie: Mundhu paine Login cheyyi please!'); return;}
+ // If query looks like city restaurants
+ let r;
+ if(q.toLowerCase().includes('restaurant')){
+   let city=q.replace(/restaurants?/i,'').trim()||val('city');
+   r=await fetch('/api/restaurants?city='+encodeURIComponent(city)); let j=await r.json();
+   if(!j.restaurants.length) addMsg('Genie: Aa city lo restaurants levu');
+   j.restaurants.slice(0,5).forEach(x=>addMsg(x.name+' | '+x.cuisine+' | ⭐'+x.rating+' | '+x.description+' [Menu: '+x.id+']'));
+   addMsg('Genie: Menu chudalanukunte dish peru type cheyyi, e.g. Biryani');
+   return;
+ }
+ // Dish search via menu of all? Use cart search: fetch dishes via API - we use restaurants menu trick: search dishes by calling all restaurants menus is heavy, so we call backend search via /api/restaurants search then menu
+ // Simpler: ask backend for dishes by using /mcp search? For demo, fetch first 3 restaurants menus and filter
+ let found=[];
+ for(let rid of ['R001','R002','R003','R004','R005']){
+   let rr=await fetch('/api/restaurants/'+rid+'/menu',{headers:h()}); let jj=await rr.json();
+   (jj.dishes||[]).forEach(d=>{ if(d.name.toLowerCase().includes(q.toLowerCase())) found.push(d) });
+ }
+ // Also try generic: if not found, show top dishes from R001
+ if(!found.length){ addMsg('Genie: "'+q+'" dorakaledhu, Dosa / Biryani / Pizza try cheyyi'); return; }
+ found.slice(0,5).forEach(d=>{
+   let btn=document.createElement('button'); btn.textContent='Add - '+d.name+' Rs.'+d.price+(d.safe?'':' (UNSAFE: '+d.unsafe_reason+')');
+   btn.onclick=async()=>{ if(!d.safe){addMsg('Genie: Idi neeku safe kadhu - '+d.unsafe_reason); return;} await addToCart(d); };
+   document.getElementById('chat').appendChild(btn);
+   addMsg(d.name+' | Rs.'+d.price+' | '+d.veg_type+' | Allergens: '+(d.allergens||[]).join(','));
+ });
+ addMsg('Genie: Add button kotte cart lo vasthundi. Tarvata Preview -> Place cheyyi.');
+}
+async function addToCart(d){
+ // Need dish id - dishes in our dataset may not have id, use name as id
+ let dishId=d.id||d.name;
+ let r=await fetch('/api/cart/add',{method:'POST',headers:h(),body:JSON.stringify({dish_id:dishId,qty:1})}); let j=await r.json();
+ if(j.error){addMsg('Genie: Blocked - '+j.error); return;}
+ addMsg('Genie: '+d.name+' cart lo add ayyindhi! Total: Rs.'+j.total); loadCart();
+}
+async function loadCart(){ let r=await fetch('/api/cart',{headers:h()}); let j=await r.json(); document.getElementById('cart').innerHTML=(j.cart||[]).map(c=>'<div class="item"><span>'+c.name+' x '+c.qty+'</span><b>Rs.'+c.price*c.qty+'</b></div>').join('')+'<b>Total: Rs.'+j.total+'</b>'; }
+async function preview(){ let r=await fetch('/api/orders/preview',{method:'POST',headers:h()}); let j=await r.json(); document.getElementById('orderMsg').innerHTML='<b>Preview:</b> Total Rs.'+j.total+' - '+(j.message||'')+(j.needs_confirm?' <b>Confirm kavali - Place kotte malli adugutha</b>':''); loadCart(); }
+async function place(){ let r=await fetch('/api/orders/place',{method:'POST',headers:h(),body:JSON.stringify({acknowledged_total:100000})}); let j=await r.json(); if(j.error){document.getElementById('orderMsg').innerHTML='Error: '+j.error; return;} document.getElementById('orderMsg').innerHTML='<b>Order Placed!</b> ID: '+j.id+' Total: Rs.'+j.total+' Status: '+j.status; document.getElementById('orderId').value=j.id; loadCart(); }
+async function clearCart(){ await fetch('/api/cart/clear',{method:'POST',headers:h()}); loadCart(); }
+async function track(){ let id=val('orderId'); let r=await fetch('/api/orders/'+id,{headers:h()}); let j=await r.json(); document.getElementById('trackMsg').innerHTML=j.error?j.error:'<b>'+j.id+'</b> - '+j.status+' - Total Rs.'+j.total; }
+if(token) loadCart();
+</script></body></html>
